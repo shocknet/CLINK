@@ -20,6 +20,7 @@ A debit request pointer is a bech32 encoded string (per [NIP-19](https://github.
 - `1`: Relay URL where the node service listens for requests.
 - `2`: (Optional) An opaque pointer identifier string, used by the node service to route or identify the request target (e.g., a specific budget, account, or application).
 - `3`: (Optional) A session identifier (`k1`). Exactly 32 bytes of opaque binary data, used to correlate a single debit attempt (e.g., an ATM withdrawal session). MUST be generated with a cryptographically secure random number generator when present.
+- `4`: (Optional) Session amount in **whole satoshis**. Nonempty unsigned big-endian integer representing a positive integer (`>= 1`). Encoders SHOULD use four bytes when the value fits, otherwise the minimum required width; decoders MUST accept leading zero bytes, reject empty, zero, or unsafe values, and MUST NOT round or truncate (matching [CLINK Offers](clink-offers.md) TLV `4` width rules, excluding zero). MUST only be present when TLV `3` (`k1`) is present; MUST be omitted on static pointers.
 
 In **authorization flows**, the node service is the backend serving the debited user's wallet (an application sends kind `21002` debit request to them). In **session flows**, the node service is an application operator's backend (e.g., Lightning.Pub) that the user withdraws from.
 
@@ -28,7 +29,7 @@ If the pointer ID (TLV `2`) is omitted in the `ndebit` string, the requestor MAY
 **Static vs Session ndebits:**
 
 - A **static pointer** contains TLV items `0`–`2` only. It MAY be published in NIP-05, kind `0` metadata, or other long-lived contexts.
-- A **session ndebit** is a static pointer plus a **session identifier** in TLV `3` (`k1`). It is minted per interaction (e.g., one QR per withdrawal) and MUST NOT be published as a user's primary `clink_debit`.
+- A **session ndebit** is a static pointer plus a **session identifier** in TLV `3` (`k1`), and optionally a **session amount** in TLV `4`. It is minted per interaction (e.g., one QR per withdrawal) and MUST NOT be published as a user's primary `clink_debit`.
 
 **Roles in session flows:** LNURL-withdraw-like use cases involve three parties, which should not be conflated:
 
@@ -55,6 +56,7 @@ ndebit1...
   1: <relay_url>
   2: <pointer_id> (optional)
   3: <32-byte session identifier (k1)>
+  4: <amount_sats> (optional, big-endian unsigned integer, requires TLV 3)
 ```
 
 ### Display and QR Encoding
@@ -65,7 +67,7 @@ The debit pointer is the complete bech32 string: `ndebit1<data>`. There is no se
 
 **What QR codes are not:** A debit QR is not a BOLT11 invoice. Invoices are supplied in the kind `21002` request payload and MUST NOT be substituted for the debit pointer.
 
-**Wallet behavior:** Requestor wallets MUST recognize a scanned or pasted string that matches the bech32 `ndebit` HRP (i.e. starts with `ndebit1`) as a CLINK Debit pointer and decode it per this specification. If TLV `3` is present, the wallet MUST include a `k1` field in the kind `21002` request payload set to the lowercase hexadecimal encoding of those 32 bytes (64 characters). If TLV `3` is absent, the wallet MUST NOT invent a `k1` value.
+**Wallet behavior:** Requestor wallets MUST recognize a scanned or pasted string that matches the bech32 `ndebit` HRP (i.e. starts with `ndebit1`) as a CLINK Debit pointer and decode it per this specification. If TLV `3` is present, the wallet MUST include a `k1` field in the kind `21002` request payload set to the lowercase hexadecimal encoding of those 32 bytes (64 characters). If TLV `3` is absent, the wallet MUST NOT invent a `k1` value, and MUST reject the pointer if TLV `4` is present without TLV `3`. When TLV `4` is present, the wallet uses it as the BOLT11 invoice amount (in satoshis) and displays it to the user before claiming.
 
 ## Integration with Nostr
 
@@ -320,8 +322,8 @@ Implementations MUST include this tag in both request and response events and SH
 ### Session flow
 
 1.  **Discovery**: Requestor wallet scans a session ndebit QR displayed by the application.
-2.  **Parsing**: Requestor wallet extracts the node service pubkey, relay hint, pointer ID, and session identifier (TLV `3` / `k1`).
-3.  **Request**: Requestor wallet sends a kind `21002` direct payment request (BOLT11 invoice and `k1`) to the relay, addressed to the node service pubkey.
+2.  **Parsing**: Requestor wallet extracts the node service pubkey, relay hint, pointer ID, session identifier (TLV `3` / `k1`), and optional session amount (TLV `4`).
+3.  **Request**: Requestor wallet constructs a BOLT11 invoice (for TLV `4` satoshis when present) and sends a kind `21002` direct payment request (BOLT11 invoice and `k1`) to the relay, addressed to the node service pubkey.
 4.  **Node Service Processing**: Node service receives the event.
     *   It processes the request per its policy (which may include out-of-band coordination with the application before paying).
 5.  **Response**: Node service sends a kind `21002` response event to the requestor wallet pubkey.
@@ -374,7 +376,7 @@ Implementations MUST include this tag in both request and response events and SH
 - Handle `ok` and `GFY` responses as specified in **GFY Handling**.
 
 **MUST (session flows):**
-- When minting session ndebit QRs, generate a fresh 32-byte session identifier (TLV `3`) per session and encode a new `ndebit1...` string for each QR.
+- When minting session ndebit QRs, generate a fresh 32-byte session identifier (TLV `3`) per session and encode a new `ndebit1...` string for each QR. Include the withdrawal amount in TLV `4` when the session amount is fixed at QR mint time.
 
 **SHOULD:**
 - Make the requesting pubkey, event ID, or signature easily verifiable by the user/wallet client.
@@ -389,7 +391,7 @@ Implementations MUST include this tag in both request and response events and SH
 3.  **User Education**: Users must understand the implications of granting permissions, especially for automatic approvals or recurring budgets.
 4.  **Abuse Prevention**: Node services should consider rate limiting, reputation tracking (e.g., NIP-56 integration), or other mechanisms to discourage spam/abuse.
 5.  **Atomic Operations**: Node services should ensure payment processing and budget deduction are atomic to prevent race conditions or overspending.
-6.  **Session Identifiers**: A syntactically valid `k1` is not approval; hold behavior is specified in **Session Identifiers (`k1`)**. An application (e.g. an ATM) keys the session by `k1` and checks the forwarded invoice against that session's expected amount. Approval coordination is outside this specification and typically done with a management RPC.
+6.  **Session Identifiers**: A syntactically valid `k1` is not approval; hold behavior is specified in **Session Identifiers (`k1`)**. An application (e.g. an ATM) keys the session by `k1` and checks the forwarded invoice against that session's expected amount. TLV `4` is only a hint so the requestor wallet knows what amount to put on the invoice; the application remains authoritative and MUST reject mismatched invoice amounts. Approval coordination is outside this specification and typically done with a management RPC.
 
 ## Handling Fluctuating Amounts (e.g., Fiat Pricing)
 
