@@ -82,6 +82,7 @@ All fields are optional. Unknown fields MUST be ignored by clients.
     "serviceFeeBps": 100
   },
   "enroll_difficulty": 18,
+  "enroll_state": "open",
   "supported_kinds": [21001, 21002, 21003, 21004]
 }
 ```
@@ -99,6 +100,7 @@ All fields are optional. Unknown fields MUST be ignored by clients.
 | `fees.serviceFeeFloor` | integer | optional | Minimum service fee in **satoshis**. |
 | `fees.serviceFeeBps` | integer | optional | Service fee in basis points (100 = 1%). |
 | `enroll_difficulty` | integer | optional | NIP-13 bits the service requires for **new** Enroll when PoW is enabled. MUST **equal** the enforced required difficulty (same value as `required_difficulty` on Enroll code `5`). Not a minimum or maximum — an accurate advertisement. |
+| `enroll_state` | string | optional | New account policy. `open` accepts new enrollments, `invite_only` requires an invitation, and `closed` accepts no new accounts. Existing account pointer recovery through Enroll remains available. An absent or unrecognized value means unknown. |
 | `supported_kinds` | integer[] | optional | CLINK event kinds this service supports (e.g. `21001` Offers, `21002` Debits, `21003` Manage, `21004` Enroll). |
 
 Monetary amounts use **satoshis**, consistent with other CLINK specs.
